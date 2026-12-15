@@ -22,3 +22,5 @@ jobs:
         with:
           name: digit-ai-chat-debug
           path: app/build/outputs/apk/debug/app-debug.apk
+
+          
