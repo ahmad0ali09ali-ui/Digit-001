@@ -5,13 +5,16 @@ import android.content.ContentValues;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.provider.MediaStore;
+import android.provider.OpenableColumns;
 import android.text.InputType;
 import android.view.View;
 import android.view.ViewGroup;
@@ -36,12 +39,14 @@ import androidx.core.content.ContextCompat;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
+import org.xmlpull.v1.XmlPullParser;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -52,35 +57,57 @@ import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader;
+import com.tom_roush.pdfbox.pdmodel.PDDocument;
+import com.tom_roush.pdfbox.text.PDFTextStripper;
 
 public class MainActivity extends AppCompatActivity {
     private static final String PREFS_NAME = "api_keys";
     private static final String GROQ_KEY = "groq_api_key";
     private static final String GEMINI_KEY = "gemini_api_key";
+    private static final String CHAT_HISTORY = "chat_history";
+    private static final String ACTIVE_CHAT = "active_chat_id";
+    private static final String CUSTOM_MODEL = "custom_model_id";
+    private static final String SELECTED_MODEL = "selected_model";
     private static final int EXPORT_PERMISSION_REQUEST = 41;
+    private static final int ATTACH_FILE_REQUEST = 42;
+    private static final int CUSTOM_MODEL_INDEX = 6;
+    private static final int MAX_ATTACHMENT_CHARS = 15000;
 
     private static final String[] MODEL_IDS = {
-            "llama-3.3-70b-versatile",
-            "deepseek-r1-distill-llama-70b",
-            "qwen-qwq-32b",
-            "gemini-2.5-flash"
+            "openai/gpt-oss-120b",
+            "openai/gpt-oss-20b",
+            "qwen/qwen3-32b",
+            "meta-llama/llama-4-scout-17b-16e-instruct",
+            "gemini-2.5-flash",
+            "gemini-2.5-pro",
+            ""
     };
     private static final String[] MODEL_LABELS = {
-            "Groq · Llama 3.3 70B",
-            "Groq · DeepSeek R1 70B",
-            "Groq · Qwen QwQ 32B",
-            "Gemini · 2.5 Flash"
+            "Groq · GPT OSS 120B",
+            "Groq · GPT OSS 20B",
+            "Groq · Qwen3 32B",
+            "Groq · Llama 4 Scout",
+            "Gemini · 2.5 Flash",
+            "Gemini · 2.5 Pro",
+            "Custom model ID"
     };
 
     private final List<ChatMessage> messages = new ArrayList<>();
+    private final List<ChatSession> savedChats = new ArrayList<>();
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private SharedPreferences preferences;
     private Spinner modelSpinner;
     private Button sendButton;
     private EditText messageInput;
     private TextView chatText;
+    private TextView attachedFileName;
     private ScrollView chatScroll;
     private View topBar;
     private View bottomBar;
@@ -88,6 +115,9 @@ public class MainActivity extends AppCompatActivity {
     private boolean controlsHidden;
     private boolean exportAfterPermission;
     private int conversationId;
+    private String currentChatId = UUID.randomUUID().toString();
+    private String attachmentContent = "";
+    private String attachmentName = "";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -98,27 +128,44 @@ public class MainActivity extends AppCompatActivity {
         setContentView(R.layout.activity_main);
 
         preferences = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        PDFBoxResourceLoader.init(getApplicationContext());
         modelSpinner = findViewById(R.id.modelSpinner);
         sendButton = findViewById(R.id.sendButton);
         messageInput = findViewById(R.id.messageInput);
         chatText = findViewById(R.id.chatText);
+        attachedFileName = findViewById(R.id.attachedFileName);
         chatScroll = findViewById(R.id.chatScroll);
         topBar = findViewById(R.id.topBar);
         bottomBar = findViewById(R.id.bottomBar);
         fullScreenButton = findViewById(R.id.fullScreenButton);
 
         modelSpinner.setAdapter(createWhiteSpinnerAdapter(MODEL_LABELS));
+        modelSpinner.setSelection(preferences.getInt(SELECTED_MODEL, 0));
+        modelSpinner.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(android.widget.AdapterView<?> parent, View view,
+                                       int position, long id) {
+                preferences.edit().putInt(SELECTED_MODEL, position).apply();
+            }
+
+            @Override
+            public void onNothingSelected(android.widget.AdapterView<?> parent) {
+            }
+        });
 
         findViewById(R.id.keysButton).setOnClickListener(view -> showApiKeyDialog());
-        findViewById(R.id.newButton).setOnClickListener(view -> clearConversation());
-        findViewById(R.id.copyButton).setOnClickListener(view -> copyConversation());
+        findViewById(R.id.newButton).setOnClickListener(view -> startNewConversation());
+        findViewById(R.id.chatsButton).setOnClickListener(view -> showSavedChats());
+        findViewById(R.id.copyButton).setOnClickListener(view -> copyLastReply());
         findViewById(R.id.exportButton).setOnClickListener(view -> requestExport());
+        findViewById(R.id.attachButton).setOnClickListener(view -> chooseAttachment());
         sendButton.setOnClickListener(view -> sendMessage());
         fullScreenButton.setOnClickListener(view -> toggleControls());
         messageInput.setOnEditorActionListener((textView, actionId, event) -> {
             sendMessage();
             return true;
         });
+        restoreConversation();
     }
 
     @Override
@@ -127,14 +174,210 @@ public class MainActivity extends AppCompatActivity {
         super.onDestroy();
     }
 
+    private void chooseAttachment() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{
+                "text/*",
+                "application/json",
+                "application/xml",
+                "application/rtf",
+                "application/pdf",
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        });
+        startActivityForResult(intent, ATTACH_FILE_REQUEST);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != ATTACH_FILE_REQUEST || resultCode != RESULT_OK
+                || data == null || data.getData() == null) {
+            return;
+        }
+        Uri uri = data.getData();
+        executor.execute(() -> {
+            try {
+                String name = getDisplayName(uri);
+                String content = readAttachment(uri, name);
+                runOnUiThread(() -> {
+                    attachmentName = name;
+                    attachmentContent = content;
+                    attachedFileName.setText("Attached: " + name);
+                    attachedFileName.setVisibility(View.VISIBLE);
+                });
+            } catch (IOException | RuntimeException exception) {
+                runOnUiThread(() -> Toast.makeText(this,
+                        "Could not read attachment: " + exception.getMessage(),
+                        Toast.LENGTH_LONG).show());
+            }
+        });
+    }
+
+    private String getDisplayName(Uri uri) {
+        try (Cursor cursor = getContentResolver().query(uri,
+                new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                int nameColumn = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (nameColumn >= 0) {
+                    return cursor.getString(nameColumn);
+                }
+            }
+        }
+        String path = uri.getLastPathSegment();
+        return path == null ? "attached-file" : path;
+    }
+
+    private String readAttachment(Uri uri, String name) throws IOException {
+        String lowerName = name.toLowerCase(Locale.US);
+        if (lowerName.endsWith(".pdf")) {
+            try (InputStream input = getContentResolver().openInputStream(uri);
+                 PDDocument document = PDDocument.load(input)) {
+                String text = new PDFTextStripper().getText(document);
+                return limitCharacters(text, MAX_ATTACHMENT_CHARS);
+            }
+        }
+        if (lowerName.endsWith(".docx")) {
+            try (InputStream input = getContentResolver().openInputStream(uri);
+                 ZipInputStream zip = new ZipInputStream(input)) {
+                ZipEntry entry;
+                while ((entry = zip.getNextEntry()) != null) {
+                    if ("word/document.xml".equals(entry.getName())) {
+                        return readDocxText(zip);
+                    }
+                }
+                throw new IOException("The DOCX file does not contain document text.");
+            }
+        }
+        try (InputStream input = getContentResolver().openInputStream(uri)) {
+            if (input == null) {
+                throw new IOException("The selected file could not be opened.");
+            }
+            String text = readLimitedText(input, MAX_ATTACHMENT_CHARS);
+            if (lowerName.endsWith(".rtf") || lowerName.endsWith(".doc")) {
+                text = stripRtf(text);
+            }
+            return text;
+        }
+    }
+
+    private String readLimitedText(InputStream input, int limit) throws IOException {
+        InputStreamReader reader = new InputStreamReader(input, StandardCharsets.UTF_8);
+        StringBuilder text = new StringBuilder(Math.min(limit, 4096));
+        char[] buffer = new char[2048];
+        int count;
+        while (text.length() < limit
+                && (count = reader.read(buffer, 0, Math.min(buffer.length, limit - text.length()))) != -1) {
+            text.append(buffer, 0, count);
+        }
+        return text.toString();
+    }
+
+    private String readDocxText(InputStream input) throws IOException {
+        try {
+            XmlPullParser parser = android.util.Xml.newPullParser();
+            parser.setInput(input, StandardCharsets.UTF_8.name());
+            StringBuilder text = new StringBuilder();
+            int event;
+            while (text.length() < MAX_ATTACHMENT_CHARS
+                    && (event = parser.next()) != XmlPullParser.END_DOCUMENT) {
+                if (event == XmlPullParser.TEXT) {
+                    text.append(parser.getText());
+                } else if (event == XmlPullParser.END_TAG
+                        && ("p".equals(parser.getName()) || "tr".equals(parser.getName()))) {
+                    text.append('\n');
+                }
+            }
+            return limitCharacters(text.toString(), MAX_ATTACHMENT_CHARS);
+        } catch (org.xmlpull.v1.XmlPullParserException exception) {
+            throw new IOException("The DOCX document could not be decoded.", exception);
+        }
+    }
+
+    private String stripRtf(String rtf) {
+        StringBuilder text = new StringBuilder();
+        for (int i = 0; i < rtf.length(); i++) {
+            char current = rtf.charAt(i);
+            if (current == '{' || current == '}') {
+                continue;
+            }
+            if (current != '\\') {
+                text.append(current);
+                continue;
+            }
+            if (++i >= rtf.length()) {
+                break;
+            }
+            char escaped = rtf.charAt(i);
+            if (escaped == '\\' || escaped == '{' || escaped == '}') {
+                text.append(escaped);
+            } else if (escaped == '\'') {
+                if (i + 2 < rtf.length()) {
+                    try {
+                        text.append((char) Integer.parseInt(rtf.substring(i + 1, i + 3), 16));
+                        i += 2;
+                    } catch (NumberFormatException ignored) {
+                        // Ignore malformed RTF escape sequences.
+                    }
+                }
+            } else if (Character.isLetter(escaped)) {
+                int start = i;
+                while (i < rtf.length() && Character.isLetter(rtf.charAt(i))) {
+                    i++;
+                }
+                String control = rtf.substring(start, i);
+                if (i < rtf.length() && (rtf.charAt(i) == '-' || Character.isDigit(rtf.charAt(i)))) {
+                    i++;
+                    while (i < rtf.length() && Character.isDigit(rtf.charAt(i))) {
+                        i++;
+                    }
+                }
+                if (i < rtf.length() && rtf.charAt(i) == ' ') {
+                    // Consume the delimiter after a control word.
+                } else {
+                    i--;
+                }
+                if ("par".equals(control) || "line".equals(control)) {
+                    text.append('\n');
+                } else if ("tab".equals(control)) {
+                    text.append('\t');
+                }
+            }
+        }
+        return limitCharacters(text.toString(), MAX_ATTACHMENT_CHARS);
+    }
+
+    private String limitCharacters(String text, int limit) {
+        return text.length() <= limit ? text : text.substring(0, limit);
+    }
+
+    private void clearAttachment() {
+        attachmentContent = "";
+        attachmentName = "";
+        attachedFileName.setText("");
+        attachedFileName.setVisibility(View.GONE);
+    }
+
     private void sendMessage() {
         String prompt = messageInput.getText().toString().trim();
+        if (!attachmentContent.isEmpty()) {
+            String attachmentPrompt = "Attached file (" + attachmentName + "):\n"
+                    + attachmentContent;
+            prompt = prompt.isEmpty() ? attachmentPrompt : prompt + "\n\n" + attachmentPrompt;
+        }
         if (prompt.isEmpty()) {
             return;
         }
 
-        int modelIndex = modelSpinner.getSelectedItemPosition();
-        boolean gemini = modelIndex == 3;
+        String model = getSelectedModelId();
+        if (model.isEmpty()) {
+            showApiKeyDialog();
+            Toast.makeText(this, "Enter a custom model ID in settings before sending.",
+                    Toast.LENGTH_SHORT).show();
+            return;
+        }
+        boolean gemini = isGeminiModel(model);
         String apiKey = preferences.getString(gemini ? GEMINI_KEY : GROQ_KEY, "");
         if (apiKey == null || apiKey.trim().isEmpty()) {
             showApiKeyDialog();
@@ -144,7 +387,9 @@ public class MainActivity extends AppCompatActivity {
 
         messageInput.setText("");
         messages.add(new ChatMessage("user", prompt));
+        clearAttachment();
         renderConversation();
+        saveCurrentChat();
         sendButton.setEnabled(false);
         int requestConversationId = conversationId;
         List<ChatMessage> requestHistory = new ArrayList<>(messages);
@@ -152,12 +397,13 @@ public class MainActivity extends AppCompatActivity {
         executor.execute(() -> {
             try {
                 String answer = gemini
-                        ? callGemini(apiKey, MODEL_IDS[modelIndex], requestHistory)
-                        : callGroq(apiKey, MODEL_IDS[modelIndex], requestHistory);
+                        ? callGemini(apiKey, model, requestHistory)
+                        : callGroq(apiKey, model, requestHistory);
                 runOnUiThread(() -> {
                     if (requestConversationId == conversationId) {
                         messages.add(new ChatMessage("assistant", answer));
                         renderConversation();
+                        saveCurrentChat();
                         sendButton.setEnabled(true);
                         setControlsHidden(true);
                     }
@@ -306,7 +552,7 @@ public class MainActivity extends AppCompatActivity {
 
         Spinner providerSpinner = new Spinner(this);
         providerSpinner.setAdapter(createWhiteSpinnerAdapter(new String[]{"Groq", "Gemini"}));
-        providerSpinner.setSelection(modelSpinner.getSelectedItemPosition() == 3 ? 1 : 0);
+        providerSpinner.setSelection(isGeminiModel(getSelectedModelId()) ? 1 : 0);
 
         EditText keyInput = new EditText(this);
         keyInput.setSingleLine(true);
@@ -316,6 +562,14 @@ public class MainActivity extends AppCompatActivity {
         keyInput.setHintTextColor(android.graphics.Color.LTGRAY);
         keyInput.setText(preferences.getString(
                 providerSpinner.getSelectedItemPosition() == 1 ? GEMINI_KEY : GROQ_KEY, ""));
+
+        EditText customModelInput = new EditText(this);
+        customModelInput.setSingleLine(true);
+        customModelInput.setHint("Optional custom model ID");
+        customModelInput.setInputType(InputType.TYPE_CLASS_TEXT);
+        customModelInput.setTextColor(android.graphics.Color.WHITE);
+        customModelInput.setHintTextColor(android.graphics.Color.LTGRAY);
+        customModelInput.setText(preferences.getString(CUSTOM_MODEL, ""));
 
         providerSpinner.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
             @Override
@@ -331,6 +585,7 @@ public class MainActivity extends AppCompatActivity {
 
         form.addView(providerSpinner);
         form.addView(keyInput);
+        form.addView(customModelInput);
 
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle("API keys")
@@ -340,8 +595,12 @@ public class MainActivity extends AppCompatActivity {
                     String preferenceKey = providerSpinner.getSelectedItemPosition() == 1
                             ? GEMINI_KEY : GROQ_KEY;
                     String key = keyInput.getText().toString().trim();
-                    preferences.edit().putString(preferenceKey, key).apply();
-                    Toast.makeText(this, "API key saved on this device.", Toast.LENGTH_SHORT).show();
+                    String customModel = customModelInput.getText().toString().trim();
+                    preferences.edit()
+                            .putString(preferenceKey, key)
+                            .putString(CUSTOM_MODEL, customModel)
+                            .apply();
+                    Toast.makeText(this, "Settings saved on this device.", Toast.LENGTH_SHORT).show();
                 })
                 .create();
         dialog.setOnShowListener(dialogInterface -> {
@@ -352,12 +611,209 @@ public class MainActivity extends AppCompatActivity {
         dialog.show();
     }
 
-    private void clearConversation() {
+    private String getSelectedModelId() {
+        int position = modelSpinner.getSelectedItemPosition();
+        return position == CUSTOM_MODEL_INDEX
+                ? preferences.getString(CUSTOM_MODEL, "").trim()
+                : MODEL_IDS[position];
+    }
+
+    private boolean isGeminiModel(String model) {
+        return model != null && model.toLowerCase(Locale.US).startsWith("gemini-");
+    }
+
+    private void restoreConversation() {
+        try {
+            JSONArray history = new JSONArray(preferences.getString(CHAT_HISTORY, "[]"));
+            for (int i = 0; i < history.length(); i++) {
+                JSONObject saved = history.getJSONObject(i);
+                ChatSession session = new ChatSession(saved.getString("id"));
+                session.updatedAt = saved.optLong("updatedAt", 0);
+                session.modelIndex = saved.optInt("modelIndex", 0);
+                JSONArray savedMessages = saved.optJSONArray("messages");
+                if (savedMessages != null) {
+                    for (int j = 0; j < savedMessages.length(); j++) {
+                        JSONObject message = savedMessages.getJSONObject(j);
+                        session.messages.add(new ChatMessage(
+                                message.getString("role"), message.getString("content")));
+                    }
+                }
+                savedChats.add(session);
+            }
+        } catch (JSONException exception) {
+            Toast.makeText(this, "Could not load saved chats: " + exception.getMessage(),
+                    Toast.LENGTH_LONG).show();
+        }
+
+        String activeId = preferences.getString(ACTIVE_CHAT, "");
+        for (ChatSession session : savedChats) {
+            if (session.id.equals(activeId)) {
+                currentChatId = session.id;
+                messages.addAll(session.messages);
+                modelSpinner.setSelection(session.modelIndex);
+                break;
+            }
+        }
+        renderConversation();
+    }
+
+    private void saveCurrentChat() {
+        if (messages.isEmpty()) {
+            preferences.edit().putString(ACTIVE_CHAT, currentChatId).apply();
+            return;
+        }
+        ChatSession session = findChat(currentChatId);
+        if (session == null) {
+            session = new ChatSession(currentChatId);
+            savedChats.add(session);
+        }
+        session.messages.clear();
+        session.messages.addAll(messages);
+        session.modelIndex = modelSpinner.getSelectedItemPosition();
+        session.updatedAt = System.currentTimeMillis();
+        JSONArray history = new JSONArray();
+        try {
+            for (ChatSession saved : savedChats) {
+                JSONObject item = new JSONObject();
+                item.put("id", saved.id);
+                item.put("updatedAt", saved.updatedAt);
+                item.put("modelIndex", saved.modelIndex);
+                JSONArray savedMessages = new JSONArray();
+                for (ChatMessage message : saved.messages) {
+                    savedMessages.put(new JSONObject()
+                            .put("role", message.role)
+                            .put("content", message.content));
+                }
+                item.put("messages", savedMessages);
+                history.put(item);
+            }
+            preferences.edit()
+                    .putString(CHAT_HISTORY, history.toString())
+                    .putString(ACTIVE_CHAT, currentChatId)
+                    .apply();
+        } catch (JSONException exception) {
+            Toast.makeText(this, "Could not save chat: " + exception.getMessage(),
+                    Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private ChatSession findChat(String id) {
+        for (ChatSession session : savedChats) {
+            if (session.id.equals(id)) {
+                return session;
+            }
+        }
+        return null;
+    }
+
+    private void startNewConversation() {
+        saveCurrentChat();
         conversationId++;
+        currentChatId = UUID.randomUUID().toString();
         messages.clear();
-        chatText.setText("");
+        clearAttachment();
+        preferences.edit().putString(ACTIVE_CHAT, currentChatId).apply();
         sendButton.setEnabled(true);
         setControlsHidden(false);
+        renderConversation();
+    }
+
+    private void showSavedChats() {
+        saveCurrentChat();
+        if (savedChats.isEmpty()) {
+            Toast.makeText(this, "There are no saved chats yet.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String[] labels = new String[savedChats.size()];
+        for (int i = 0; i < savedChats.size(); i++) {
+            ChatSession session = savedChats.get(i);
+            String title = "Chat";
+            for (ChatMessage message : session.messages) {
+                if ("user".equals(message.role)) {
+                    title = message.content.replace('\n', ' ').trim();
+                    if (title.length() > 44) {
+                        title = title.substring(0, 44) + "…";
+                    }
+                    break;
+                }
+            }
+            String date = new SimpleDateFormat("MMM d, HH:mm", Locale.getDefault())
+                    .format(new Date(session.updatedAt));
+            labels[i] = title + " · " + date;
+        }
+
+        final int[] selected = {0};
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Saved chats")
+                .setSingleChoiceItems(labels, 0, (dialogInterface, which) -> selected[0] = which)
+                .setPositiveButton("Load", (dialogInterface, which) ->
+                        loadConversation(savedChats.get(selected[0])))
+                .setNeutralButton("Delete", (dialogInterface, which) -> {
+                    ChatSession toDelete = savedChats.get(selected[0]);
+                    new AlertDialog.Builder(this)
+                            .setTitle("Delete saved chat?")
+                            .setMessage("This chat will be removed from this device.")
+                            .setNegativeButton("Cancel", null)
+                            .setPositiveButton("Delete", (confirmDialog, confirmWhich) ->
+                                    deleteConversation(toDelete))
+                            .show();
+                })
+                .setNegativeButton("Cancel", null)
+                .create();
+        dialog.show();
+    }
+
+    private void loadConversation(ChatSession session) {
+        conversationId++;
+        currentChatId = session.id;
+        messages.clear();
+        messages.addAll(session.messages);
+        clearAttachment();
+        modelSpinner.setSelection(session.modelIndex);
+        preferences.edit().putString(ACTIVE_CHAT, currentChatId).apply();
+        sendButton.setEnabled(true);
+        setControlsHidden(false);
+        renderConversation();
+    }
+
+    private void deleteConversation(ChatSession session) {
+        savedChats.remove(session);
+        if (currentChatId.equals(session.id)) {
+            conversationId++;
+            currentChatId = UUID.randomUUID().toString();
+            messages.clear();
+            clearAttachment();
+            renderConversation();
+        }
+        persistSavedChats();
+        Toast.makeText(this, "Saved chat deleted.", Toast.LENGTH_SHORT).show();
+    }
+
+    private void persistSavedChats() {
+        JSONArray history = new JSONArray();
+        try {
+            for (ChatSession saved : savedChats) {
+                JSONObject item = new JSONObject();
+                item.put("id", saved.id);
+                item.put("updatedAt", saved.updatedAt);
+                item.put("modelIndex", saved.modelIndex);
+                JSONArray savedMessages = new JSONArray();
+                for (ChatMessage message : saved.messages) {
+                    savedMessages.put(new JSONObject()
+                            .put("role", message.role)
+                            .put("content", message.content));
+                }
+                item.put("messages", savedMessages);
+                history.put(item);
+            }
+            preferences.edit()
+                    .putString(CHAT_HISTORY, history.toString())
+                    .putString(ACTIVE_CHAT, currentChatId)
+                    .apply();
+        } catch (JSONException exception) {
+            Toast.makeText(this, "Could not save chat list: " + exception.getMessage(),
+                    Toast.LENGTH_LONG).show();
+        }
     }
 
     private ArrayAdapter<String> createWhiteSpinnerAdapter(String[] labels) {
@@ -384,15 +840,21 @@ public class MainActivity extends AppCompatActivity {
         return view;
     }
 
-    private void copyConversation() {
-        String text = chatText.getText().toString();
-        if (text.isEmpty()) {
-            Toast.makeText(this, "There is no chat to copy.", Toast.LENGTH_SHORT).show();
+    private void copyLastReply() {
+        String lastReply = "";
+        for (int i = messages.size() - 1; i >= 0; i--) {
+            if ("assistant".equals(messages.get(i).role)) {
+                lastReply = messages.get(i).content;
+                break;
+            }
+        }
+        if (lastReply.isEmpty()) {
+            Toast.makeText(this, "There is no reply to copy.", Toast.LENGTH_SHORT).show();
             return;
         }
         ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-        clipboard.setPrimaryClip(ClipData.newPlainText("Digit AI Chat", text));
-        Toast.makeText(this, "Chat copied.", Toast.LENGTH_SHORT).show();
+        clipboard.setPrimaryClip(ClipData.newPlainText("Digit AI Chat", lastReply));
+        Toast.makeText(this, "Last reply copied.", Toast.LENGTH_SHORT).show();
     }
 
     private void renderConversation() {
@@ -543,6 +1005,17 @@ public class MainActivity extends AppCompatActivity {
         ChatMessage(String role, String content) {
             this.role = role;
             this.content = content;
+        }
+    }
+
+    private static final class ChatSession {
+        final String id;
+        final List<ChatMessage> messages = new ArrayList<>();
+        long updatedAt;
+        int modelIndex;
+
+        ChatSession(String id) {
+            this.id = id;
         }
     }
 }
