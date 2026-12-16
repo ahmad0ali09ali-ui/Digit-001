@@ -1047,10 +1047,17 @@ public class MainActivity extends AppCompatActivity {
             }
         });
     }
-    private byte[] buildValidArabicDocx(List<ChatMessage> chatList) throws IOException {
+        private byte[] buildValidArabicDocx(List<ChatMessage> chatList) throws IOException {
+        String p = "http://";
+        String sch = p + "schemas.openxmlformats.org/";
+        String wNs = sch + "wordprocessingml/2006/main";
+        String ctNs = sch + "package/2006/content-types";
+        String relNs = sch + "package/2006/relationships";
+        String docRelType = sch + "officeDocument/2006/relationships/officeDocument";
+
         StringBuilder docXml = new StringBuilder();
         docXml.append("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>")
-              .append("<w:document xmlns:w=\"http://openxmlformats.org\">")
+              .append("<w:document xmlns:w=\"").append(wNs).append("\">")
               .append("<w:body>");
 
         for (ChatMessage msg : chatList) {
@@ -1069,15 +1076,15 @@ public class MainActivity extends AppCompatActivity {
         docXml.append("</w:body></w:document>");
 
         String contentTypes = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
-                + "<Types xmlns=\"http://openxmlformats.org\">"
+                + "<Types xmlns=\"" + ctNs + "\">"
                 + "<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>"
                 + "<Default Extension=\"xml\" ContentType=\"application/xml\"/>"
                 + "<Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/>"
                 + "</Types>";
 
         String rels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
-                + "<Relationships xmlns=\"http://openxmlformats.org\">"
-                + "<Relationship Id=\"rId1\" Type=\"http://openxmlformats.org\" Target=\"word/document.xml\"/>"
+                + "<Relationships xmlns=\"" + relNs + "\">"
+                + "<Relationship Id=\"rId1\" Type=\"" + docRelType + "\" Target=\"word/document.xml\"/>"
                 + "</Relationships>";
 
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
@@ -1095,16 +1102,15 @@ public class MainActivity extends AppCompatActivity {
             zos.closeEntry();
         }
         return baos.toByteArray();
-    }
-
-    private void appendDocxParagraph(StringBuilder sb, String text, String colorHex, boolean bold) {
+        } 
+        private void appendDocxParagraph(StringBuilder sb, String text, String colorHex, boolean bold) {
         String escaped = escapeXml(text);
         sb.append("<w:p><w:pPr><w:bidi/></w:pPr><w:r><w:rPr><w:rtl/>")
           .append("<w:color w:val=\"").append(colorHex).append("\"/>");
         if (bold) sb.append("<w:b/><w:bCs/>");
         sb.append("</w:rPr><w:t xml:space=\"preserve\">").append(escaped).append("</w:t></w:r></w:p>");
-    }
-
+        }
+    
     private String escapeXml(String s) {
         if (s == null) return "";
         return s.replace("&", "&amp;")
