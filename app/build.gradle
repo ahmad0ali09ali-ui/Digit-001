@@ -10,12 +10,11 @@ android {
         applicationId 'com.digit.aichat'
         minSdk 24
         targetSdk 34
-        versionCode 1
-        versionName '1.0'
+        versionCode 2
+        versionName '2.0'
     }
 }
 
 dependencies {
     implementation 'androidx.appcompat:appcompat:1.6.1'
-    implementation 'com.tom-roush:pdfbox-android:2.0.27.0'
 }
