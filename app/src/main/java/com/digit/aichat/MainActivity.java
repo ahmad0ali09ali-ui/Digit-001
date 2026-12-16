@@ -200,7 +200,7 @@ public class MainActivity extends AppCompatActivity {
                 return tv;
             }
         };
-        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        adapter.setDropDownViewResource(R.layout.spinner_dropdown_item);
         int current = modelSpinner.getSelectedItemPosition();
         modelSpinner.setAdapter(adapter);
         if (current >= 0 && current < modelLabels.size()) {
