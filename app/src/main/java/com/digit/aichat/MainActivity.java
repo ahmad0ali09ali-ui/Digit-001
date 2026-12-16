@@ -213,7 +213,7 @@ public class MainActivity extends AppCompatActivity {
         if (groqKey.isEmpty()) return;
         executor.execute(() -> {
             try {
-                HttpURLConnection conn = (HttpURLConnection) new URL("https://groq.com").openConnection();
+                HttpURLConnection conn = (HttpURLConnection) new URL("https://api.groq.com/openai/v1/models").openConnection();
                 conn.setRequestProperty("Authorization", "Bearer " + groqKey);
                 conn.setConnectTimeout(10000);
                 if (conn.getResponseCode() == 200) {
@@ -245,7 +245,7 @@ public class MainActivity extends AppCompatActivity {
         executor.shutdownNow();
         super.onDestroy();
             }
-}    private void chooseAttachment() {
+    private void chooseAttachment() {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("*/*");
