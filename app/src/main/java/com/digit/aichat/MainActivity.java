@@ -505,7 +505,7 @@ public class MainActivity extends AppCompatActivity {
         body.put("messages", chatMessages);
 
         String endpoint = baseUrl.contains("openrouter")
-                ? "https://openrouter.ai/api/v1/chat/completions
+                ? "https://openrouter.ai/api/v1/chat/completions"
                 : "https://api.groq.com/openai/v1/chat/completions";
         JSONObject response = postJson(new URL(endpoint), apiKey, body.toString());
         JSONArray choices = response.optJSONArray("choices");
