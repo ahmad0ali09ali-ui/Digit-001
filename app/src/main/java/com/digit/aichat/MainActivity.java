@@ -137,18 +137,13 @@ public class MainActivity extends AppCompatActivity {
         if (savedIdx >= 0 && savedIdx < modelIds.size()) {
             modelSpinner.setSelection(savedIdx, false);
         }
-        modelSpinner.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
-            @Override
-            public void onItemSelected(android.widget.AdapterView<?> parent, View view, int pos, long id) {
-                try {
-                    if (pos >= 0 && pos < modelIds.size()) {
-                        preferences.edit().putInt(SELECTED_MODEL, pos).apply();
-                    }
-                } catch (Exception ignored) {}
+                modelSpinner.setOnTouchListener((v, event) -> {
+            if (event.getAction() == android.view.MotionEvent.ACTION_UP) {
+                showModelSelectionDialog();
             }
-            @Override
-            public void onNothingSelected(android.widget.AdapterView<?> parent) {}
+            return true;
         });
+        
 
         findViewById(R.id.keysButton).setOnClickListener(v -> showApiKeyDialog());
         findViewById(R.id.newButton).setOnClickListener(v -> startNewConversation());
