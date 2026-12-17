@@ -217,6 +217,33 @@ public class MainActivity extends AppCompatActivity {
             e.printStackTrace();
         }
     }
+        private void showModelSelectionDialog() {
+        if (modelLabels.isEmpty()) return;
+        String[] items = modelLabels.toArray(new String[0]);
+        int current = preferences.getInt(SELECTED_MODEL, 0);
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("اختر النموذج")
+                .setSingleChoiceItems(items, current, (d, which) -> {
+                    preferences.edit().putInt(SELECTED_MODEL, which).apply();
+                    modelSpinner.setSelection(which, false);
+                    d.dismiss();
+                })
+                .setNegativeButton("إغلاق", null)
+                .create();
+
+        dialog.setOnShowListener(d -> {
+            if (dialog.getWindow() != null) {
+                dialog.getWindow().setBackgroundDrawableResource(android.R.color.black);
+            }
+            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(Color.parseColor("#FFD54F"));
+            android.widget.ListView listView = dialog.getListView();
+            if (listView != null) {
+                listView.setBackgroundColor(Color.parseColor("#111111"));
+            }
+        });
+        dialog.show();
+        }
     private void fetchLiveModelsSilently() {
         String groqKey = preferences.getString(GROQ_KEY, "").trim();
         if (!groqKey.isEmpty()) {
