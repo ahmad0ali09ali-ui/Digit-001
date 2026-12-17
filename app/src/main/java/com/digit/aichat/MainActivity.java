@@ -217,14 +217,25 @@ public class MainActivity extends AppCompatActivity {
             e.printStackTrace();
         }
     }
-        private void showModelSelectionDialog() {
+    private void showModelSelectionDialog() {
         if (modelLabels.isEmpty()) return;
-        String[] items = modelLabels.toArray(new String[0]);
         int current = preferences.getInt(SELECTED_MODEL, 0);
+
+        ArrayAdapter<String> dialogAdapter = new ArrayAdapter<String>(this, android.R.layout.select_dialog_singlechoice, modelLabels) {
+            @NonNull
+            @Override
+            public View getView(int position, View convertView, @NonNull android.view.ViewGroup parent) {
+                TextView tv = (TextView) super.getView(position, convertView, parent);
+                tv.setTextColor(Color.WHITE);
+                tv.setTextSize(14f);
+                tv.setBackgroundColor(Color.parseColor("#111111"));
+                return tv;
+            }
+        };
 
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle("اختر النموذج")
-                .setSingleChoiceItems(items, current, (d, which) -> {
+                .setSingleChoiceItems(dialogAdapter, current, (d, which) -> {
                     preferences.edit().putInt(SELECTED_MODEL, which).apply();
                     modelSpinner.setSelection(which, false);
                     d.dismiss();
@@ -237,13 +248,9 @@ public class MainActivity extends AppCompatActivity {
                 dialog.getWindow().setBackgroundDrawableResource(android.R.color.black);
             }
             dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(Color.parseColor("#FFD54F"));
-            android.widget.ListView listView = dialog.getListView();
-            if (listView != null) {
-                listView.setBackgroundColor(Color.parseColor("#111111"));
-            }
         });
         dialog.show();
-        }
+    }
     private void fetchLiveModelsSilently() {
         String groqKey = preferences.getString(GROQ_KEY, "").trim();
         if (!groqKey.isEmpty()) {
