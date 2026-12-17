@@ -592,7 +592,7 @@ public class MainActivity extends AppCompatActivity {
         } else if (baseUrl.contains("ashna")) {
             endpoint = "https://ashna.ai" + "/v1/api/chat/completions";
         } else {
-            endpoint = "https://groq.com" + "/openai/v1/chat/completions";
+            endpoint = "https://api.groq.com" + "/openai/v1/chat/completions";
         }
 
         JSONObject response = postJson(new URL(endpoint), apiKey, body.toString());
@@ -630,7 +630,7 @@ public class MainActivity extends AppCompatActivity {
         }
         body.put("contents", contents);
 
-        URL url = new URL("https://googleapis.com"
+        URL url = new URL("https://generativelanguage.googleapis.com"
                 + "/v1beta/models/" + model + ":generateContent?key=" + encodedKey);
         JSONObject response = postJson(url, null, body.toString());
         JSONArray candidates = response.optJSONArray("candidates");
