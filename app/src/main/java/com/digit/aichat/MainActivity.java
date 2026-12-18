@@ -163,8 +163,19 @@ public class MainActivity extends AppCompatActivity {
         findViewById(R.id.copyButton).setOnClickListener(v -> copyLastReply());
         findViewById(R.id.exportButton).setOnClickListener(v -> promptExportFileName());
         findViewById(R.id.attachButton).setOnClickListener(v -> chooseAttachment());
-        sendButton.setOnClickListener(v -> sendMessage());
-            private void initDefaultModels() {
+                sendButton.setOnClickListener(v -> sendMessage());
+        fullScreenButton.setOnClickListener(v -> toggleControls());
+        messageInput.setOnEditorActionListener((tv, actionId, event) -> {
+            sendMessage();
+            return true;
+        });
+
+        restoreConversation();
+        fetchLiveModelsSilently();
+    }
+
+    private void initDefaultModels() {
+        
         modelIds.clear();
         modelLabels.clear();
         addModel("groq:openai/gpt-oss-120b", "⚡ Groq · GPT OSS 120B (قوي)");
