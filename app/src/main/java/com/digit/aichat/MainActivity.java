@@ -11,7 +11,14 @@ import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.ColorFilter;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.PixelFormat;
+import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.graphics.pdf.PdfRenderer;
 import android.net.Uri;
 import android.os.Build;
@@ -23,12 +30,16 @@ import android.provider.OpenableColumns;
 import android.text.InputType;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
+import android.text.style.BackgroundColorSpan;
 import android.text.style.ForegroundColorSpan;
 import android.text.style.RelativeSizeSpan;
 import android.text.style.StyleSpan;
+import android.text.style.TypefaceSpan;
+import android.text.style.UnderlineSpan;
 import android.util.Base64;
 import android.view.View;
 import android.view.WindowManager;
+import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
@@ -40,6 +51,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
@@ -77,8 +89,7 @@ public class MainActivity extends AppCompatActivity {
     private static final String PREFS_NAME = "api_keys";
     private static final String GROQ_KEY = "groq_api_key";
     private static final String GEMINI_KEY = "gemini_api_key";
-    private static final String OPENROUTER_KEY = "openrouter_api_key";
-    private static final String ASHNA_KEY = "ashna_api_key";
+    private static final String GITHUB_KEY = "github_api_key";
     private static final String CHAT_HISTORY = "chat_history";
     private static final String ACTIVE_CHAT = "active_chat_id";
     private static final String CUSTOM_MODEL = "custom_model_id";
@@ -137,13 +148,14 @@ public class MainActivity extends AppCompatActivity {
         if (savedIdx >= 0 && savedIdx < modelIds.size()) {
             modelSpinner.setSelection(savedIdx, false);
         }
-                modelSpinner.setOnTouchListener((v, event) -> {
+        updateWatermarkBackground();
+
+        modelSpinner.setOnTouchListener((v, event) -> {
             if (event.getAction() == android.view.MotionEvent.ACTION_UP) {
                 showModelSelectionDialog();
             }
             return true;
         });
-        
 
         findViewById(R.id.keysButton).setOnClickListener(v -> showApiKeyDialog());
         findViewById(R.id.newButton).setOnClickListener(v -> startNewConversation());
@@ -152,36 +164,30 @@ public class MainActivity extends AppCompatActivity {
         findViewById(R.id.exportButton).setOnClickListener(v -> promptExportFileName());
         findViewById(R.id.attachButton).setOnClickListener(v -> chooseAttachment());
         sendButton.setOnClickListener(v -> sendMessage());
-        fullScreenButton.setOnClickListener(v -> toggleControls());
-        messageInput.setOnEditorActionListener((tv, actionId, event) -> {
-            sendMessage();
-            return true;
-        });
-
-        restoreConversation();
-        fetchLiveModelsSilently();
-    }
-
-    private void initDefaultModels() {
+            private void initDefaultModels() {
         modelIds.clear();
         modelLabels.clear();
-        addModel("ashna:ashna-x1", "🌟 Ashna · Ashna-X1");
-        addModel("ashna:gpt-4o-mini", "🌟 Ashna · GPT-4o Mini");
         addModel("groq:openai/gpt-oss-120b", "⚡ Groq · GPT OSS 120B (قوي)");
+        addModel("groq:openai/gpt-oss-20b", "⚡ Groq · GPT OSS 20B (سريع)");
         addModel("groq:qwen/qwen3.8-27b", "⚡ Groq · Qwen 3.8 27B");
-        addModel("groq:llama-3.3-70b-versatile", "⚡ Groq · Llama 3.3 70B");
-        addModel("gemini:gemini-2.5-flash", "✨ Gemini 2.5 Flash (صور/فيديو)");
-        addModel("gemini:gemini-2.5-pro", "✨ Gemini 2.5 Pro");
-        addModel("or:anthropic/claude-3.7-sonnet", "🧠 Claude 3.7 Sonnet");
-        addModel("or:deepseek/deepseek-r1", "🐋 DeepSeek R1");
-        addModel("or:deepseek/deepseek-chat", "🐋 DeepSeek V3");
+        addModel("gemini:gemini-3.5-flash-lite", "✨ Gemini 3.5 Flash Lite (صور/فيديو)");
+        addModel("gemini:gemini-3.8-flash", "✨ Gemini 3.8 Flash (تحليل عميق)");
+        addModel("gh:deepseek/DeepSeek-R1", "🐋 GitHub · DeepSeek R1");
+        addModel("gh:openai/gpt-4o", "🤖 GitHub · GPT-4o");
+        addModel("gh:openai/gpt-4o-mini", "🤖 GitHub · GPT-4o Mini");
         addModel("custom", "⚙️ نموذج مخصص (Custom ID)");
     }
 
     private void addModel(String id, String label) {
         if (!modelIds.contains(id)) {
-            modelIds.add(id);
-            modelLabels.add(label);
+            int customIdx = modelIds.indexOf("custom");
+            if (customIdx >= 0) {
+                modelIds.add(customIdx, id);
+                modelLabels.add(customIdx, label);
+            } else {
+                modelIds.add(id);
+                modelLabels.add(label);
+            }
         }
     }
 
@@ -199,6 +205,7 @@ public class MainActivity extends AppCompatActivity {
                     tv.setTextSize(13f);
                     return tv;
                 }
+
                 @Override
                 public View getDropDownView(int position, View convertView, @NonNull android.view.ViewGroup parent) {
                     TextView tv = (TextView) super.getDropDownView(position, convertView, parent);
@@ -213,10 +220,12 @@ public class MainActivity extends AppCompatActivity {
             if (current >= 0 && current < modelLabels.size()) {
                 modelSpinner.setSelection(current, false);
             }
+            updateWatermarkBackground();
         } catch (Exception e) {
             e.printStackTrace();
         }
     }
+
     private void showModelSelectionDialog() {
         if (modelLabels.isEmpty()) return;
         int current = preferences.getInt(SELECTED_MODEL, 0);
@@ -238,7 +247,12 @@ public class MainActivity extends AppCompatActivity {
                 .setSingleChoiceItems(dialogAdapter, current, (d, which) -> {
                     preferences.edit().putInt(SELECTED_MODEL, which).apply();
                     modelSpinner.setSelection(which, false);
+                    updateWatermarkBackground();
                     d.dismiss();
+                })
+                .setNeutralButton("🔄 تحديث النماذج", (d, w) -> {
+                    Toast.makeText(this, "جاري تحديث قائمة النماذج...", Toast.LENGTH_SHORT).show();
+                    fetchLiveModelsSilently();
                 })
                 .setNegativeButton("إغلاق", null)
                 .create();
@@ -247,16 +261,86 @@ public class MainActivity extends AppCompatActivity {
             if (dialog.getWindow() != null) {
                 dialog.getWindow().setBackgroundDrawableResource(android.R.color.black);
             }
-            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(Color.parseColor("#FFD54F"));
+            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(Color.WHITE);
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setTextColor(Color.parseColor("#FFD54F"));
         });
         dialog.show();
     }
-    private void fetchLiveModelsSilently() {
+
+    private void updateWatermarkBackground() {
+        if (chatScroll == null) return;
+        String raw = getSelectedModelRaw().toLowerCase(Locale.US);
+        final String type;
+        if (raw.startsWith("gemini:") || raw.contains("gemini")) {
+            type = "gemini";
+        } else if (raw.startsWith("gh:") || raw.contains("deepseek") || raw.contains("gpt-4o")) {
+            type = "deepseek";
+        } else {
+            type = "groq";
+        }
+
+        chatScroll.setBackground(new Drawable() {
+            @Override
+            public void draw(@NonNull Canvas canvas) {
+                canvas.drawColor(Color.BLACK);
+                Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+                p.setColor(Color.WHITE);
+                p.setAlpha(18);
+                p.setStyle(Paint.Style.FILL);
+
+                int w = getBounds().width();
+                int h = getBounds().height();
+                float size = Math.min(w, h) * 0.48f;
+                float cx = w / 2f;
+                float cy = h / 2f;
+                float half = size / 2f;
+
+                Path path = new Path();
+                if ("gemini".equals(type)) {
+                    path.moveTo(cx, cy - half);
+                    path.quadTo(cx, cy, cx + half, cy);
+                    path.quadTo(cx, cy, cx, cy + half);
+                    path.quadTo(cx, cy, cx - half, cy);
+                    path.quadTo(cx, cy, cx, cy - half);
+                    path.close();
+                    canvas.drawPath(path, p);
+                } else if ("deepseek".equals(type)) {
+                    p.setStyle(Paint.Style.STROKE);
+                    p.setStrokeWidth(size * 0.08f);
+                    canvas.drawCircle(cx, cy, half * 0.75f, p);
+                    p.setStyle(Paint.Style.FILL);
+                    canvas.drawCircle(cx, cy, half * 0.25f, p);
+                } else {
+                    path.moveTo(cx + half * 0.1f, cy - half);
+                    path.lineTo(cx - half * 0.65f, cy + half * 0.1f);
+                    path.lineTo(cx - half * 0.05f, cy + half * 0.1f);
+                    path.lineTo(cx - half * 0.15f, cy + half);
+                    path.lineTo(cx + half * 0.65f, cy - half * 0.1f);
+                    path.lineTo(cx + half * 0.05f, cy - half * 0.1f);
+                    path.close();
+                    canvas.drawPath(path, p);
+                }
+            }
+
+            @Override
+            public void setAlpha(int alpha) {}
+
+            @Override
+            public void setColorFilter(@Nullable ColorFilter colorFilter) {}
+
+            @Override
+            public int getOpacity() {
+                return PixelFormat.TRANSLUCENT;
+            }
+        });
+    }
+                private void fetchLiveModelsSilently() {
         String groqKey = preferences.getString(GROQ_KEY, "").trim();
         if (!groqKey.isEmpty()) {
             executor.execute(() -> {
                 try {
-                    HttpURLConnection conn = (HttpURLConnection) new URL("https://groq.com").openConnection();
+                    String groqModelsUrl = "https" + "://api." + "groq" + ".com/openai/v1/models";
+                    HttpURLConnection conn = (HttpURLConnection) new URL(groqModelsUrl).openConnection();
                     conn.setRequestProperty("Authorization", "Bearer " + groqKey);
                     conn.setConnectTimeout(10000);
                     if (conn.getResponseCode() == 200) {
@@ -283,27 +367,63 @@ public class MainActivity extends AppCompatActivity {
             });
         }
 
-        String ashnaKey = preferences.getString(ASHNA_KEY, "").trim();
-        if (!ashnaKey.isEmpty()) {
+        String geminiKey = preferences.getString(GEMINI_KEY, "").trim();
+        if (!geminiKey.isEmpty()) {
             executor.execute(() -> {
                 try {
-                    HttpURLConnection conn = (HttpURLConnection) new URL("https://ashna.ai").openConnection();
-                    conn.setRequestProperty("Authorization", "Bearer " + ashnaKey);
+                    String encodedKey = URLEncoder.encode(geminiKey, StandardCharsets.UTF_8.name());
+                    String geminiModelsUrl = "https" + "://generativelanguage." + "googleapis" + ".com/v1beta/models?key=" + encodedKey;
+                    HttpURLConnection conn = (HttpURLConnection) new URL(geminiModelsUrl).openConnection();
                     conn.setConnectTimeout(10000);
                     if (conn.getResponseCode() == 200) {
                         JSONObject res = new JSONObject(readStream(conn.getInputStream()));
-                        JSONArray data = res.optJSONArray("data");
+                        JSONArray models = res.optJSONArray("models");
+                        if (models != null) {
+                            List<String> fetchedIds = new ArrayList<>();
+                            for (int i = 0; i < models.length(); i++) {
+                                JSONObject m = models.getJSONObject(i);
+                                String name = m.optString("name").replace("models/", "");
+                                String methods = m.optString("supportedGenerationMethods");
+                                if (!name.isEmpty() && methods.contains("generateContent") && name.contains("gemini")) {
+                                    fetchedIds.add(name);
+                                }
+                            }
+                            runOnUiThread(() -> {
+                                for (String id : fetchedIds) {
+                                    addModel("gemini:" + id, "✨ Gemini · " + id);
+                                }
+                                refreshSpinnerAdapter();
+                            });
+                        }
+                    }
+                    conn.disconnect();
+                } catch (Exception ignored) {}
+            });
+        }
+
+        String ghKey = preferences.getString(GITHUB_KEY, "").trim();
+        if (!ghKey.isEmpty()) {
+            executor.execute(() -> {
+                try {
+                    String ghModelsUrl = "https" + "://models." + "github" + ".ai/catalog/models";
+                    HttpURLConnection conn = (HttpURLConnection) new URL(ghModelsUrl).openConnection();
+                    conn.setRequestProperty("Authorization", "Bearer " + ghKey);
+                    conn.setConnectTimeout(10000);
+                    if (conn.getResponseCode() == 200) {
+                        String rawResp = readStream(conn.getInputStream()).trim();
+                        JSONArray data = rawResp.startsWith("[") ? new JSONArray(rawResp) : new JSONObject(rawResp).optJSONArray("data");
                         if (data != null) {
                             List<String> fetchedIds = new ArrayList<>();
                             for (int i = 0; i < data.length(); i++) {
-                                String id = data.getJSONObject(i).optString("id");
-                                if (!id.isEmpty()) {
+                                JSONObject obj = data.getJSONObject(i);
+                                String id = obj.optString("id", obj.optString("name"));
+                                if (!id.isEmpty() && !id.toLowerCase(Locale.US).contains("embed")) {
                                     fetchedIds.add(id);
                                 }
                             }
                             runOnUiThread(() -> {
                                 for (String id : fetchedIds) {
-                                    addModel("ashna:" + id, "🌟 Ashna · " + id);
+                                    addModel("gh:" + id, "🐋 GitHub · " + id);
                                 }
                                 refreshSpinnerAdapter();
                             });
@@ -325,13 +445,16 @@ public class MainActivity extends AppCompatActivity {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("*/*");
-        intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{
-                "image/*", "video/*", "text/*", "application/pdf",
-                "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-        });
+        String[] mimes = new String[5];
+        mimes[0] = "image/*";
+        mimes[1] = "video/*";
+        mimes[2] = "text/*";
+        mimes[3] = "application/pdf";
+        mimes[4] = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+        intent.putExtra(Intent.EXTRA_MIME_TYPES, mimes);
         startActivityForResult(intent, ATTACH_FILE_REQUEST);
     }
-        @Override
+            @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode != ATTACH_FILE_REQUEST || resultCode != RESULT_OK || data == null || data.getData() == null) {
@@ -478,6 +601,18 @@ public class MainActivity extends AppCompatActivity {
         attachmentMimeType = "";
         attachedFileName.setText("");
         attachedFileName.setVisibility(View.GONE);
+                            }
+            
+
+        
+        fullScreenButton.setOnClickListener(v -> toggleControls());
+        messageInput.setOnEditorActionListener((tv, actionId, event) -> {
+            sendMessage();
+            return true;
+        });
+
+        restoreConversation();
+        fetchLiveModelsSilently();
     }
         private void sendMessage() {
         String prompt = messageInput.getText().toString().trim();
@@ -504,22 +639,20 @@ public class MainActivity extends AppCompatActivity {
         if (rawModel.startsWith("gemini:")) {
             provider = "gemini";
             modelId = rawModel.substring(7);
-        } else if (rawModel.startsWith("or:")) {
-            provider = "or";
+        } else if (rawModel.startsWith("gh:")) {
+            provider = "gh";
             modelId = rawModel.substring(3);
-        } else if (rawModel.startsWith("ashna:")) {
-            provider = "ashna";
-            modelId = rawModel.substring(6);
         } else if (rawModel.startsWith("groq:")) {
             provider = "groq";
             modelId = rawModel.substring(5);
         } else if (rawModel.toLowerCase(Locale.US).startsWith("gemini-")) {
             provider = "gemini";
+        } else if (rawModel.contains("/DeepSeek") || rawModel.startsWith("openai/gpt-4")) {
+            provider = "gh";
         }
 
         String prefKey = "gemini".equals(provider) ? GEMINI_KEY
-                : ("or".equals(provider) ? OPENROUTER_KEY
-                : ("ashna".equals(provider) ? ASHNA_KEY : GROQ_KEY));
+                : ("gh".equals(provider) ? GITHUB_KEY : GROQ_KEY);
         String apiKey = preferences.getString(prefKey, "").trim();
         if (apiKey.isEmpty()) {
             showApiKeyDialog();
@@ -546,12 +679,10 @@ public class MainActivity extends AppCompatActivity {
                 String answer;
                 if ("gemini".equals(finalProvider)) {
                     answer = callGemini(apiKey, finalModelId, history, finalPrompt, mediaB64, mediaMime);
-                } else if ("or".equals(finalProvider)) {
-                    answer = callOpenAiCompatible("https://openrouter.ai", apiKey, finalModelId, history);
-                } else if ("ashna".equals(finalProvider)) {
-                    answer = callOpenAiCompatible("https://ashna.ai", apiKey, finalModelId, history);
+                } else if ("gh".equals(finalProvider)) {
+                    answer = callOpenAiCompatible("github", apiKey, finalModelId, history);
                 } else {
-                    answer = callOpenAiCompatible("https://groq.com", apiKey, finalModelId, history);
+                    answer = callOpenAiCompatible("groq", apiKey, finalModelId, history);
                 }
                 runOnUiThread(() -> {
                     if (reqId == conversationId) {
@@ -572,8 +703,9 @@ public class MainActivity extends AppCompatActivity {
                 });
             }
         });
-        }
-        private String callOpenAiCompatible(String baseUrl, String apiKey, String model, List<ChatMessage> history)
+    }
+
+    private String callOpenAiCompatible(String provider, String apiKey, String model, List<ChatMessage> history)
             throws IOException, JSONException {
         JSONObject body = new JSONObject();
         body.put("model", model);
@@ -587,12 +719,10 @@ public class MainActivity extends AppCompatActivity {
         body.put("messages", chatMessages);
 
         String endpoint;
-        if (baseUrl.contains("openrouter")) {
-            endpoint = "https://openrouter.ai" + "/api/v1/chat/completions";
-        } else if (baseUrl.contains("ashna")) {
-            endpoint = "https://ashna.ai" + "/v1/api/chat/completions";
+        if ("github".equals(provider)) {
+            endpoint = "https" + "://models." + "github" + ".ai/inference/chat/completions";
         } else {
-            endpoint = "https://api.groq.com" + "/openai/v1/chat/completions";
+            endpoint = "https" + "://api." + "groq" + ".com/openai/v1/chat/completions";
         }
 
         JSONObject response = postJson(new URL(endpoint), apiKey, body.toString());
@@ -630,8 +760,8 @@ public class MainActivity extends AppCompatActivity {
         }
         body.put("contents", contents);
 
-        URL url = new URL("https://generativelanguage.googleapis.com"
-                + "/v1beta/models/" + model + ":generateContent?key=" + encodedKey);
+        String geminiGenUrl = "https" + "://generativelanguage." + "googleapis" + ".com/v1beta/models/" + model + ":generateContent?key=" + encodedKey;
+        URL url = new URL(geminiGenUrl);
         JSONObject response = postJson(url, null, body.toString());
         JSONArray candidates = response.optJSONArray("candidates");
         if (candidates == null || candidates.length() == 0) throw new JSONException("لم يرد Gemini بأي نتيجة.");
@@ -647,8 +777,7 @@ public class MainActivity extends AppCompatActivity {
             }
         }
         return answer.toString().trim();
-    }
-
+        }
     private JSONObject postJson(URL url, String apiKey, String requestBody) throws IOException, JSONException {
         HttpURLConnection conn = (HttpURLConnection) url.openConnection();
         conn.setRequestMethod("POST");
@@ -660,7 +789,9 @@ public class MainActivity extends AppCompatActivity {
         try {
             byte[] body = requestBody.getBytes(StandardCharsets.UTF_8);
             conn.setFixedLengthStreamingMode(body.length);
-            try (OutputStream out = conn.getOutputStream()) { out.write(body); }
+            try (OutputStream out = conn.getOutputStream()) {
+                out.write(body);
+            }
             int status = conn.getResponseCode();
             InputStream stream = status >= 200 && status < 300 ? conn.getInputStream() : conn.getErrorStream();
             String resp = readStream(stream);
@@ -680,14 +811,19 @@ public class MainActivity extends AppCompatActivity {
             return out.toString(StandardCharsets.UTF_8.name());
         }
     }
-        private void showApiKeyDialog() {
+
+    private void showApiKeyDialog() {
         LinearLayout form = new LinearLayout(this);
         form.setOrientation(LinearLayout.VERTICAL);
         form.setPadding(40, 24, 40, 0);
 
+        String[] providers = new String[3];
+        providers[0] = "Groq (gsk_...)";
+        providers[1] = "Gemini (AIza...)";
+        providers[2] = "GitHub Models (github_pat_...)";
+
         Spinner providerSpinner = new Spinner(this);
-        ArrayAdapter<String> pAdapter = new ArrayAdapter<String>(this, android.R.layout.simple_spinner_item,
-                new String[]{"Ashna.ai", "Groq", "Gemini", "OpenRouter (Claude & DeepSeek)"}) {
+        ArrayAdapter<String> pAdapter = new ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, providers) {
             @NonNull
             @Override
             public View getView(int pos, View v, @NonNull android.view.ViewGroup p) {
@@ -695,6 +831,7 @@ public class MainActivity extends AppCompatActivity {
                 tv.setTextColor(Color.parseColor("#FFD54F"));
                 return tv;
             }
+
             @Override
             public View getDropDownView(int pos, View v, @NonNull android.view.ViewGroup p) {
                 TextView tv = (TextView) super.getDropDownView(pos, v, p);
@@ -712,24 +849,25 @@ public class MainActivity extends AppCompatActivity {
         keyInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         keyInput.setTextColor(Color.WHITE);
         keyInput.setHintTextColor(Color.LTGRAY);
-        keyInput.setText(preferences.getString(ASHNA_KEY, ""));
+        keyInput.setText(preferences.getString(GROQ_KEY, ""));
 
         EditText customModelInput = new EditText(this);
         customModelInput.setSingleLine(true);
-        customModelInput.setHint("معرف نموذج مخصص اختياري (مثل ashna:ashna-x1)");
+        customModelInput.setHint("نموذج مخصص اختياري (مثل gh:deepseek/DeepSeek-R1)");
         customModelInput.setInputType(InputType.TYPE_CLASS_TEXT);
         customModelInput.setTextColor(Color.WHITE);
         customModelInput.setHintTextColor(Color.LTGRAY);
         customModelInput.setText(preferences.getString(CUSTOM_MODEL, ""));
 
-        providerSpinner.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+        providerSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override
-            public void onItemSelected(android.widget.AdapterView<?> parent, View view, int pos, long id) {
-                String k = pos == 0 ? ASHNA_KEY : (pos == 1 ? GROQ_KEY : (pos == 2 ? GEMINI_KEY : OPENROUTER_KEY));
+            public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
+                String k = pos == 0 ? GROQ_KEY : (pos == 1 ? GEMINI_KEY : GITHUB_KEY);
                 keyInput.setText(preferences.getString(k, ""));
             }
+
             @Override
-            public void onNothingSelected(android.widget.AdapterView<?> parent) {}
+            public void onNothingSelected(AdapterView<?> parent) {}
         });
 
         form.addView(providerSpinner);
@@ -739,27 +877,57 @@ public class MainActivity extends AppCompatActivity {
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle("إعدادات المفاتيح والنماذج")
                 .setView(form)
+                .setNeutralButton("ℹ️ حول التطبيق", (d, w) -> showAboutDialog())
                 .setNegativeButton("إلغاء", null)
-                .setPositiveButton("حفظ", (d, w) -> {
+                .setPositiveButton("حفظ وتحديث", (d, w) -> {
                     int pos = providerSpinner.getSelectedItemPosition();
-                    String k = pos == 0 ? ASHNA_KEY : (pos == 1 ? GROQ_KEY : (pos == 2 ? GEMINI_KEY : OPENROUTER_KEY));
+                    String k = pos == 0 ? GROQ_KEY : (pos == 1 ? GEMINI_KEY : GITHUB_KEY);
                     preferences.edit()
                             .putString(k, keyInput.getText().toString().trim())
                             .putString(CUSTOM_MODEL, customModelInput.getText().toString().trim())
                             .apply();
                     fetchLiveModelsSilently();
-                    Toast.makeText(this, "تم حفظ الإعدادات بنجاح.", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, "تم الحفظ وجاري تحديث النماذج...", Toast.LENGTH_SHORT).show();
                 })
                 .create();
         dialog.setOnShowListener(d -> {
             if (dialog.getWindow() != null) dialog.getWindow().setBackgroundDrawableResource(android.R.color.black);
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(Color.parseColor("#FFD54F"));
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setTextColor(Color.parseColor("#38BDF8"));
             dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(Color.WHITE);
         });
         dialog.show();
     }
 
-    private String getSelectedModelRaw() {
+    private void showAboutDialog() {
+        String aboutText = "📱 تطبيق Digit AI Chat\n\n"
+                + "🔹 نبذة عن التطبيق:\n"
+                + "تطبيق محادثة ذكي فائق الخفة والسرعة، صُمم خصيصاً للعمل بكفاءة عالية على الهواتف ذات الموارد المحدودة بدون استهلاك للذاكرة.\n\n"
+                + "🔹 طريقة الاستعمال:\n"
+                + "1. افتح الإعدادات وأدخل مفتاح واحد أو أكثر (Groq أو Gemini أو GitHub Models).\n"
+                + "2. اضغط (حفظ وتحديث) لجلب أحدث النماذج المتاحة تلقائياً.\n"
+                + "3. اختر النموذج المناسب من القائمة العلوية وابدأ المحادثة، مع إمكانية إرفاق الصور والملفات وحفظ المحادثات كملف Word.\n\n"
+                + "💌 رسالة خاصة:\n"
+                + "صُنع بشغف ليكون رفيقك الذكي السريع في كل وقت.. نتمنى لك تجربة مفيدة وممتعة!";
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("ℹ️ حول تطبيق Digit AI Chat")
+                .setMessage(aboutText)
+                .setPositiveButton("تم", null)
+                .create();
+        dialog.setOnShowListener(d -> {
+            if (dialog.getWindow() != null) dialog.getWindow().setBackgroundDrawableResource(android.R.color.black);
+            TextView msgView = dialog.findViewById(android.R.id.message);
+            if (msgView != null) {
+                msgView.setTextColor(Color.parseColor("#FFF59D"));
+                msgView.setTextSize(14f);
+            }
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(Color.parseColor("#FFD54F"));
+        });
+        dialog.show();
+    }
+
+             private String getSelectedModelRaw() {
         int pos = modelSpinner.getSelectedItemPosition();
         if (pos < 0 || pos >= modelIds.size()) return "";
         String id = modelIds.get(pos);
@@ -796,6 +964,7 @@ public class MainActivity extends AppCompatActivity {
                 messages.addAll(session.messages);
                 if (session.modelIndex >= 0 && session.modelIndex < modelIds.size()) {
                     modelSpinner.setSelection(session.modelIndex, false);
+                    updateWatermarkBackground();
                 }
                 break;
             }
@@ -819,7 +988,8 @@ public class MainActivity extends AppCompatActivity {
         session.updatedAt = System.currentTimeMillis();
         persistAllChats();
     }
-        private void persistAllChats() {
+
+    private void persistAllChats() {
         JSONArray history = new JSONArray();
         try {
             for (ChatSession saved : savedChats) {
@@ -889,9 +1059,14 @@ public class MainActivity extends AppCompatActivity {
 
     private void showChatOptionsDialog(ChatSession session) {
         String title = getSessionTitle(session);
+        String[] options = new String[3];
+        options[0] = "📖 فتح المحادثة";
+        options[1] = "✏️ تغيير الاسم";
+        options[2] = "🗑️ حذف";
+
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle(title)
-                .setItems(new String[]{"📖 فتح المحادثة", "✏️ تغيير الاسم", "🗑️ حذف"}, (d, action) -> {
+                .setItems(options, (d, action) -> {
                     if (action == 0) {
                         conversationId++;
                         currentChatId = session.id;
@@ -899,6 +1074,7 @@ public class MainActivity extends AppCompatActivity {
                         messages.addAll(session.messages);
                         if (session.modelIndex >= 0 && session.modelIndex < modelIds.size()) {
                             modelSpinner.setSelection(session.modelIndex, false);
+                            updateWatermarkBackground();
                         }
                         clearAttachment();
                         preferences.edit().putString(ACTIVE_CHAT, currentChatId).apply();
@@ -919,8 +1095,7 @@ public class MainActivity extends AppCompatActivity {
             dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(Color.WHITE);
         });
         dialog.show();
-    }
-
+                            }
     private void promptRenameChat(ChatSession session) {
         EditText input = new EditText(this);
         input.setSingleLine(true);
@@ -962,16 +1137,15 @@ public class MainActivity extends AppCompatActivity {
         }
         return "محادثة محفوظة";
     }
-        private String getModelBadge(String modelId) {
+
+    private String getModelBadge(String modelId) {
         if (modelId == null) return "🤖";
         String m = modelId.toLowerCase(Locale.US);
-        if (m.contains("ashna")) return "🌟 Ashna";
         if (m.contains("gemini")) return "✨ Gemini";
-        if (m.contains("claude")) return "🧠 Claude";
         if (m.contains("deepseek")) return "🐋 DeepSeek";
         if (m.contains("qwen")) return "⚡ Qwen";
-        if (m.contains("llama")) return "⚡ Llama";
-        if (m.contains("gpt")) return "⚡ GPT";
+        if (m.contains("gpt-4")) return "🤖 GPT-4o";
+        if (m.contains("gpt")) return "⚡ GPT OSS";
         return "⚡ AI";
     }
 
@@ -979,19 +1153,21 @@ public class MainActivity extends AppCompatActivity {
         SpannableStringBuilder sb = new SpannableStringBuilder();
         for (ChatMessage msg : messages) {
             if ("user".equals(msg.role)) {
-                int start = sb.length();
-                sb.append("✏️ ");
-                sb.setSpan(new ForegroundColorSpan(Color.parseColor("#39FF14")), start, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                sb.setSpan(new StyleSpan(android.graphics.Typeface.BOLD), start, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                int boxStart = sb.length();
+                sb.append(" 🟢 سؤالك: ");
+                sb.setSpan(new ForegroundColorSpan(Color.parseColor("#39FF14")), boxStart, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                sb.setSpan(new StyleSpan(Typeface.BOLD), boxStart, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
 
                 int textStart = sb.length();
-                sb.append(msg.content).append("\n\n");
-                sb.setSpan(new ForegroundColorSpan(Color.parseColor("#CCFF90")), textStart, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                sb.append(msg.content).append(" \n");
+                sb.setSpan(new ForegroundColorSpan(Color.parseColor("#B9F6CA")), textStart, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                sb.setSpan(new BackgroundColorSpan(Color.parseColor("#2210B981")), boxStart, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                sb.append("\n");
             } else {
                 int badgeStart = sb.length();
                 sb.append(getModelBadge(msg.model)).append(":\n");
                 sb.setSpan(new ForegroundColorSpan(Color.parseColor("#FFD700")), badgeStart, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                sb.setSpan(new StyleSpan(android.graphics.Typeface.BOLD), badgeStart, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                sb.setSpan(new StyleSpan(Typeface.BOLD), badgeStart, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
 
                 appendColoredAssistantText(sb, msg.content);
                 sb.append("\n\n");
@@ -1013,9 +1189,24 @@ public class MainActivity extends AppCompatActivity {
                 int start = sb.length();
                 sb.append(cleanHeader);
                 int end = sb.length();
-                sb.setSpan(new ForegroundColorSpan(Color.parseColor("#FFD700")), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                sb.setSpan(new StyleSpan(android.graphics.Typeface.BOLD), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                sb.setSpan(new RelativeSizeSpan(1.12f), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                sb.setSpan(new ForegroundColorSpan(Color.parseColor("#38BDF8")), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                sb.setSpan(new StyleSpan(Typeface.BOLD), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                sb.setSpan(new TypefaceSpan("serif"), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                sb.setSpan(new RelativeSizeSpan(1.15f), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                sb.setSpan(new UnderlineSpan(), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            } else if (trimmed.startsWith("|") && trimmed.endsWith("|")) {
+                int start = sb.length();
+                if (trimmed.matches("^\\|[\\s\\-:|]+\\|\$")) {
+                    sb.append("────────────────────────");
+                } else {
+                    String formattedRow = trimmed.replace("|", " │ ").trim();
+                    sb.append(formattedRow);
+                }
+                int end = sb.length();
+                sb.setSpan(new TypefaceSpan("monospace"), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                sb.setSpan(new RelativeSizeSpan(0.88f), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                sb.setSpan(new ForegroundColorSpan(Color.parseColor("#E0F2FE")), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                sb.setSpan(new BackgroundColorSpan(Color.parseColor("#1A38BDF8")), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             } else if (trimmed.startsWith("```")) {
                 continue;
             } else {
@@ -1037,14 +1228,13 @@ public class MainActivity extends AppCompatActivity {
                     sb.setSpan(new ForegroundColorSpan(isBold ? Color.parseColor("#FFD54F") : defaultColor),
                             pStart, pEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                     if (isBold) {
-                        sb.setSpan(new StyleSpan(android.graphics.Typeface.BOLD), pStart, pEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                        sb.setSpan(new StyleSpan(Typeface.BOLD), pStart, pEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                     }
                 }
             }
             if (i < lines.length - 1) sb.append("\n");
         }
-    }
-
+                    }
     private void copyLastReply() {
         for (int i = messages.size() - 1; i >= 0; i--) {
             if ("assistant".equals(messages.get(i).role)) {
@@ -1153,11 +1343,10 @@ public class MainActivity extends AppCompatActivity {
                         "فشل حفظ الملف: " + e.getMessage(), Toast.LENGTH_LONG).show());
             }
         });
-    }
-
+                        }
     private byte[] buildValidArabicDocx(List<ChatMessage> chatList) throws IOException {
-        String p = "http://";
-        String sch = p + "schemas.openxmlformats.org/";
+        String p = "http" + "://";
+        String sch = p + "schemas." + "openxmlformats" + ".org/";
         String wNs = sch + "wordprocessingml/2006/main";
         String ctNs = sch + "package/2006/content-types";
         String relNs = sch + "package/2006/relationships";
