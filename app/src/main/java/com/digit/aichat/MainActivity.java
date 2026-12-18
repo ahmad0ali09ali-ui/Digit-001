@@ -1196,7 +1196,7 @@ public class MainActivity extends AppCompatActivity {
                 sb.setSpan(new UnderlineSpan(), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             } else if (trimmed.startsWith("|") && trimmed.endsWith("|")) {
                 int start = sb.length();
-                if (trimmed.matches("^\\|[\\s\\-:|]+\\|\$")) {
+                if (trimmed.matches("^\\|[\\s\\-:|]+\\|$")) {
                     sb.append("────────────────────────");
                 } else {
                     String formattedRow = trimmed.replace("|", " │ ").trim();
