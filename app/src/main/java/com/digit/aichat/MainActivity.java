@@ -614,17 +614,6 @@ public class MainActivity extends AppCompatActivity {
         attachedFileName.setVisibility(View.GONE);
                             }
             
-
-        
-        fullScreenButton.setOnClickListener(v -> toggleControls());
-        messageInput.setOnEditorActionListener((tv, actionId, event) -> {
-            sendMessage();
-            return true;
-        });
-
-        restoreConversation();
-        fetchLiveModelsSilently();
-    }
         private void sendMessage() {
         String prompt = messageInput.getText().toString().trim();
         String mediaB64 = attachmentBase64;
